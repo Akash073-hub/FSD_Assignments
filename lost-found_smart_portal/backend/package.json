@@ -3,12 +3,22 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "build": "node --check server.js", "start": "node server.js", "dev": "node --watch server.js" },
-  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node --check server.js && node --check photoStorage.js && node --check scripts/migrate-photos.js",
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "migrate:photos": "node scripts/migrate-photos.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^5.2.1",
-    "mongoose": "^8.9.5"
+    "mongoose": "^8.9.5",
+    "multer": "^2.5.0"
   }
 }
