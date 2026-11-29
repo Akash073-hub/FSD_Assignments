@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import cors from "cors";
 import express from "express";
 import mongoose from "mongoose";
+import multer from "multer";
+import { MAX_PHOTO_BYTES, MAX_PHOTOS, PHOTO_TYPES, isPhotoKey, photoUrl, removePhotos, savePhotos, storage } from "./photoStorage.js";
 
 const app = express();
 const port = Number(process.env.PORT || 5000);
@@ -24,9 +26,13 @@ app.use((_, res, next) => {
   next();
 });
 app.use(cors({ origin(origin, callback) { if (!origin || allowedOrigins.includes(origin)) return callback(null, true); return callback(new Error("Origin is not allowed by CORS.")); }, methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], allowedHeaders: ["Content-Type", "Authorization"] }));
-app.use(express.json({ limit: "12mb", strict: true }));
+app.use(express.json({ limit: "1mb", strict: true }));
+// Photos arrive as multipart/form-data and are held in memory only long enough to validate and push to object storage.
+const photoUpload = multer({ storage: multer.memoryStorage(), limits: { files: MAX_PHOTOS, fileSize: MAX_PHOTO_BYTES, fields: 20, fieldSize: 16 * 1024 } });
+const apiBaseUrl = (req) => (process.env.PUBLIC_API_URL || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "").replace(/\/api$/, "");
 
-const imageSchema = new mongoose.Schema({ dataUrl: { type: String, required: true }, contentType: { type: String, required: true }, name: { type: String, default: "item-photo" } }, { _id: false });
+// Photo bytes live in object storage; MongoDB keeps only the object key and metadata. `dataUrl` remains for un-migrated legacy records.
+const imageSchema = new mongoose.Schema({ key: { type: String }, dataUrl: { type: String }, contentType: { type: String, required: true }, name: { type: String, default: "item-photo" }, size: { type: Number } }, { _id: false });
 const itemSchema = new mongoose.Schema({
   registryId: { type: String, unique: true, index: true }, title: { type: String, required: true, trim: true, maxlength: 120 },
   category: { type: String, required: true, trim: true, maxlength: 80 }, location: { type: String, required: true, trim: true, maxlength: 180 }, color: { type: String, required: true, trim: true, maxlength: 60 },
@@ -61,11 +67,12 @@ if (!mongoConfigured) memory.items.push(...seeds.map((item) => ({ ...item, _id: 
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const fail = (res, message, status = 400) => res.status(status).json({ error: message });
-const publicItem = (item) => {
+const publicItem = (item, req) => {
   if (!item) return item;
   const record = typeof item.toObject === "function" ? item.toObject() : { ...item };
   delete record.reportedByEmail;
   delete record.reportedBy;
+  if (Array.isArray(record.images)) record.images = record.images.map((image) => ({ url: photoUrl(image, apiBaseUrl(req)), contentType: image.contentType, name: image.name, ...(image.size ? { size: image.size } : {}) })).filter((image) => image.url);
   return record;
 };
 const validEmail = (email) => typeof email === "string" && /^[^\s@]+@rvu\.edu\.in$/i.test(email.trim());
@@ -129,23 +136,6 @@ async function addNotification(userEmail, values) {
   memory.notifications.push(notice);
   return notice;
 }
-function validateImages(images) {
-  if (images === undefined) return { value: [] };
-  if (!Array.isArray(images) || images.length > 4) return { error: "Upload no more than 4 item photos." };
-  const value = [];
-  for (const image of images) {
-    if (!image || !["image/jpeg", "image/png", "image/webp"].includes(image.contentType) || typeof image.dataUrl !== "string") return { error: "Photos must be JPEG, PNG, or WebP images." };
-    const prefix = `data:${image.contentType};base64,`;
-    if (!image.dataUrl.startsWith(prefix)) return { error: "An uploaded photo has invalid image data." };
-    const base64 = image.dataUrl.slice(prefix.length);
-    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || Buffer.byteLength(base64, "base64") > 2 * 1024 * 1024) return { error: "Each photo must be smaller than 2 MB." };
-    const bytes = Buffer.from(base64, "base64");
-    const validSignature = image.contentType === "image/jpeg" ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff : image.contentType === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) : bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
-    if (!validSignature) return { error: "The photo content does not match its image type." };
-    value.push({ dataUrl: image.dataUrl, contentType: image.contentType, name: clean(image.name, 120) || "item-photo" });
-  }
-  return { value };
-}
 
 const otpStore = new Map();
 const otpAttempts = new Map();
@@ -158,29 +148,51 @@ function limitWrites(req, res, next) {
   if (recent.length >= 40) return fail(res, "Too many changes in a short time. Please wait a minute and retry.", 429);
   recent.push(now); writeBuckets.set(key, recent); next();
 }
-app.get("/api/health", (_req, res) => res.json({ status: "ok", storage: mongoConfigured && mongoose.connection.readyState === 1 ? "mongodb" : "memory", mongoConfigured }));
+app.get("/api/health", (_req, res) => res.json({ status: "ok", storage: mongoConfigured && mongoose.connection.readyState === 1 ? "mongodb" : "memory", mongoConfigured, photoStorage: storage.name }));
+// Item photos are public like item details; keys are random UUIDs. Private buckets get a short-lived signed redirect.
+app.get("/api/photos/*key", asyncRoute(async (req, res) => {
+  const key = [].concat(req.params.key).join("/");
+  if (!isPhotoKey(key)) return fail(res, "Photo was not found.", 404);
+  if (storage.name === "s3") {
+    const target = storage.publicUrl(key) || await storage.signedUrl(key);
+    res.setHeader("Cache-Control", "private, max-age=300");
+    return res.redirect(302, target);
+  }
+  let stream;
+  try { stream = await storage.stream(key); } catch { return fail(res, "Photo was not found.", 404); }
+  const contentType = Object.keys(PHOTO_TYPES).find((type) => key.endsWith(`.${PHOTO_TYPES[type]}`));
+  res.setHeader("Content-Type", contentType);
+  res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  stream.on("error", (error) => res.destroy(error)).pipe(res);
+}));
 app.get("/api/dashboard/stats", requireAuth, asyncRoute(async (_req, res) => {
   if (!mongoConfigured) return res.json({ totalTracked: memory.items.length, activeCases: memory.items.filter((item) => ["In Storage", "Claim In Progress"].includes(item.status)).length, inCustody: memory.items.filter((item) => item.status === "In Storage").length, reunited: memory.items.filter((item) => item.status === "Released").length });
   const [totalTracked, activeCases, inCustody, reunited] = await Promise.all([Item.countDocuments(), Item.countDocuments({ status: { $in: ["In Storage", "Claim In Progress"] } }), Item.countDocuments({ status: "In Storage" }), Item.countDocuments({ status: "Released" })]);
   res.json({ totalTracked, activeCases, inCustody, reunited });
 }));
-app.get("/api/items", asyncRoute(async (req, res) => { const items = (await listItems(req.query)).map(publicItem); res.json({ items, count: items.length }); }));
-app.get("/api/items/:id", asyncRoute(async (req, res) => { const item = await getItem(req.params.id); item ? res.json({ item: publicItem(item) }) : fail(res, "Item was not found.", 404); }));
-app.post("/api/items", requireAuth, limitWrites, asyncRoute(async (req, res) => {
+app.get("/api/items", asyncRoute(async (req, res) => { const items = (await listItems(req.query)).map((item) => publicItem(item, req)); res.json({ items, count: items.length }); }));
+app.get("/api/items/:id", asyncRoute(async (req, res) => { const item = await getItem(req.params.id); item ? res.json({ item: publicItem(item, req) }) : fail(res, "Item was not found.", 404); }));
+app.post("/api/items", requireAuth, limitWrites, photoUpload.array("photos", MAX_PHOTOS), asyncRoute(async (req, res) => {
   const { title, category, location, color, date, description = "" } = req.body || {};
   if (![title, category, location, color, date].every((value) => typeof value === "string" && value.trim())) return fail(res, "Title, category, location, color, and date are required.");
   if (title.trim().length > 120 || category.trim().length > 80 || location.trim().length > 180 || String(description).length > 1500) return fail(res, "One or more item fields are too long.");
   const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
   if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return fail(res, "Date must use a valid YYYY-MM-DD date.");
   if (typeof description !== "string" || description.trim().length < 10) return fail(res, "Description must contain at least 10 characters.");
-  const photos = validateImages(req.body.images); if (photos.error) return fail(res, photos.error);
+  if (req.body.images !== undefined) return fail(res, "Send item photos as multipart/form-data files in the \"photos\" field.");
   const existingItems = mongoConfigured ? await Item.find({}, { registryId: 1 }).lean() : memory.items;
   const nextNumber = Math.max(8499, ...existingItems.map((item) => Number(String(item.registryId).replace("REG-", "")) || 0)) + 1;
+  const photos = await savePhotos((req.files || []).map((file) => ({ bytes: file.buffer, contentType: file.mimetype, name: file.originalname })), (name) => clean(name, 120));
+  if (photos.error) return fail(res, photos.error);
   const values = { registryId: `REG-${nextNumber}`, title: title.trim(), category: category.trim(), location: location.trim(), color: color.trim(), date, description: clean(description, 1500), status: "In Storage", reportedBy: mongooseConnectedUserId(req.user.sub), reportedByEmail: req.user.email, images: photos.value };
-  const item = mongoConfigured ? await Item.create(values) : { ...values, _id: values.registryId, createdAt: new Date() };
+  let item;
+  try {
+    item = mongoConfigured ? await Item.create(values) : { ...values, _id: values.registryId, createdAt: new Date() };
+  } catch (error) { await removePhotos(photos.value); throw error; }
   if (!mongoConfigured) memory.items.push(item);
   await addNotification(req.user.email, { title: "Item report received", message: `${item.title} was added to the FindHub registry.`, type: "item", itemId: item.registryId });
-  res.status(201).json({ item, registryId: item.registryId });
+  res.status(201).json({ item: publicItem(item, req), registryId: item.registryId });
 }));
 function mongooseConnectedUserId(id) { return mongoose.isValidObjectId(id) ? id : null; }
 app.get("/api/items/:id/claims", requireAuth, asyncRoute(async (req, res) => { const item = await getItem(req.params.id); if (!item) return fail(res, "Item was not found.", 404); const claims = mongoConfigured ? await Claim.find({ item: item._id, ...(req.user.role === "staff" || req.user.role === "admin" ? {} : { email: req.user.email }) }).sort({ createdAt: -1 }).lean() : memory.claims.filter((claim) => claim.itemId === item.registryId && (req.user.role !== "student" || claim.email === req.user.email)); res.json({ claims, count: claims.length }); }));
@@ -278,7 +290,7 @@ app.patch("/api/admin/claims/:id", requireAuth, requireStaff, limitWrites, async
   await addNotification(claim.email, { title: `Claim ${status}`, message: `Your claim for ${item?.title || claim.itemId} was ${status}.${reviewNote ? ` Staff note: ${reviewNote}` : ""}`, type: "claim", itemId: claim.itemId, claimId: String(claim._id || claim.id) });
   res.json({ claim });
 }));
-app.get("/api/items/:id/custody", requireAuth, asyncRoute(async (req, res) => { const item = await getItem(req.params.id); if (!item) return fail(res, "Item was not found.", 404); const events = mongoConfigured ? await CustodyEvent.find({ item: item._id }).sort({ createdAt: 1 }).lean() : memory.custody.filter((event) => event.itemId === item.registryId); res.json({ item: publicItem(item), events }); }));
+app.get("/api/items/:id/custody", requireAuth, asyncRoute(async (req, res) => { const item = await getItem(req.params.id); if (!item) return fail(res, "Item was not found.", 404); const events = mongoConfigured ? await CustodyEvent.find({ item: item._id }).sort({ createdAt: 1 }).lean() : memory.custody.filter((event) => event.itemId === item.registryId); res.json({ item: publicItem(item, req), events }); }));
 app.post("/api/items/:id/custody", requireAuth, requireStaff, limitWrites, asyncRoute(async (req, res) => {
   const item = await getItem(req.params.id); if (!item) return fail(res, "Item was not found.", 404);
   const event = clean(req.body?.event, 120), location = clean(req.body?.location, 180), locker = clean(req.body?.locker, 80), notes = clean(req.body?.notes, 1000), status = req.body?.status || "In Storage";
@@ -294,6 +306,11 @@ app.post("/api/items/:id/custody", requireAuth, requireStaff, limitWrites, async
 app.use((err, _req, res, _next) => {
   console.error(err);
   if (err.type === "entity.too.large") return fail(res, "Request is too large. Reduce image size and try again.", 413);
+  if (err instanceof multer.MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") return fail(res, `Each photo must be smaller than ${MAX_PHOTO_BYTES / 1024 / 1024} MB.`, 413);
+    if (err.code === "LIMIT_FILE_COUNT" || err.code === "LIMIT_UNEXPECTED_FILE") return fail(res, `Upload no more than ${MAX_PHOTOS} item photos in the "photos" field.`);
+    return fail(res, "The photo upload could not be processed.");
+  }
   if (err.name === "ValidationError" || err.name === "CastError") return fail(res, err.message, 400);
   if (err.code === 11000) return fail(res, "That registry record already exists. Please retry.", 409);
   res.status(500).json({ error: "The server encountered an unexpected error." });
