@@ -12,7 +12,7 @@ FindHub is a React-based campus lost-and-found portal for reporting found items,
 - New item reporting form
 - Database-backed profiles, notifications, support tickets, item claims, and custody history
 - Staff claim review and support response pages
-- Validated item-photo uploads (JPEG, PNG, WebP)
+- Validated item-photo uploads (JPEG, PNG, WebP) stored in S3-compatible object storage
 - Responsive academic-style interface with shared navigation and custody status indicators
 
 ## Application Routes
@@ -77,7 +77,8 @@ In development, clicking **Send OTP** fills `123456`; keep the API running in th
 | `GET` | `/api/health` | Check API status |
 | `GET` | `/api/items?q=&category=&location=&dateWindow=` | Search reported items |
 | `GET` | `/api/items/<item_id>` | Read one item record |
-| `POST` | `/api/items` | Create an item report |
+| `POST` | `/api/items` | Create an item report (`multipart/form-data`, photos in the `photos` field) |
+| `GET` | `/api/photos/<key>` | Serve an item photo (streams from local storage or redirects to object storage) |
 | `GET` | `/api/items/<item_id>/claims` | List claims for an item |
 | `POST` | `/api/items/<item_id>/claims` | Submit an ownership claim |
 | `GET` | `/api/claims/<claim_id>` | Read one claim |
@@ -91,7 +92,28 @@ In development, clicking **Send OTP** fills `123456`; keep the API running in th
 | `GET` / `POST` | `/api/items/<item_id>/custody` | Read or record item custody events |
 | `GET` / `PATCH` | `/api/admin/support` | Staff support queue and response actions |
 
-The Express API stores users, items, claims, notifications, support tickets, and custody events in MongoDB when `MONGODB_URI` is configured. Item photos are validated and stored as small data URLs in MongoDB (up to four JPEG, PNG, or WebP files, 2 MB each). Login issues signed eight-hour bearer tokens; protected routes check the current account and staff role. To grant staff access, add trusted RVU addresses to `STAFF_EMAILS` or `ADMIN_EMAILS` in the backend environment. OTP generation is still development-only; production email delivery must be configured before production login can work.
+The Express API stores users, items, claims, notifications, support tickets, and custody events in MongoDB when `MONGODB_URI` is configured. Item photos are uploaded as `multipart/form-data`, checked for type and file signature, and written to object storage; MongoDB stores only each photo's key, type, name, and size (up to four JPEG, PNG, or WebP files, 8 MB each by default). See [Photo storage](#photo-storage). Login issues signed eight-hour bearer tokens; protected routes check the current account and staff role. To grant staff access, add trusted RVU addresses to `STAFF_EMAILS` or `ADMIN_EMAILS` in the backend environment. OTP generation is still development-only; production email delivery must be configured before production login can work.
+
+### Photo storage
+
+Photo storage is set by `PHOTO_STORAGE` in `backend/.env` (see `backend/.env.example`):
+
+| Mode | Use | Settings |
+| --- | --- | --- |
+| `local` (default without `S3_BUCKET`) | Development. Files are written to `backend/uploads/` and served by `GET /api/photos/...`. | `PHOTO_LOCAL_DIR` (optional) |
+| `s3` | Production. Works with AWS S3, Cloudflare R2, MinIO, Backblaze B2, DigitalOcean Spaces, or GCS interop. | `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` |
+
+With a private bucket, `GET /api/photos/<key>` redirects to a signed URL that expires after `PHOTO_URL_TTL_SECONDS`. If the bucket or a CDN in front of it is public, set `PHOTO_PUBLIC_BASE_URL` so item responses link straight to it. The API returns each photo as `{ url, contentType, name, size }`. Production startup fails if photo storage is `local`, unless `ALLOW_LOCAL_PHOTO_STORAGE=true` is set for a single server with a persistent disk. `PHOTO_MAX_COUNT` and `PHOTO_MAX_MB` change the upload limits.
+
+To move existing base64 photos out of MongoDB, configure storage and run:
+
+```bash
+cd backend
+npm run migrate:photos -- --dry-run   # report only
+npm run migrate:photos
+```
+
+Records that have not been migrated still display, because the API falls back to the stored data URL.
 
 ### Deployment configuration
 
@@ -147,7 +169,6 @@ The following production work still remains:
 
 - Email delivery for OTP and account recovery
 - A distributed production rate limiter and monitoring beyond the current per-process limits
-- Object storage for photos if usage grows beyond the small MongoDB image limits
 - Real-time or server-generated item matching
 - Production review of staff account provisioning and role assignment
 - Automated tests and deployment smoke checks
