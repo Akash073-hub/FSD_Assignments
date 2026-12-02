@@ -70,6 +70,8 @@ const ITEMS = [
   },
 ];
 
+const PAGE_SIZE = 8;
+
 export default function SearchPage() {
   const navigate = useNavigate();
   const routeLocation = useLocation();
@@ -80,6 +82,7 @@ export default function SearchPage() {
   const [category, setCategory] = useState(searchState.category || "All Categories");
   const [location, setLocation] = useState(searchState.location || "Everywhere");
   const [dateWindow, setDateWindow] = useState(searchState.dateWindow || "All Time");
+  const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
     let active = true;
@@ -141,6 +144,18 @@ export default function SearchPage() {
 
     return true;
   });
+
+  const totalPages = Math.max(1, Math.ceil(searchableItems.length / PAGE_SIZE));
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pageItems = searchableItems.slice(pageStart, pageStart + PAGE_SIZE);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, category, location, dateWindow]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const resetFilters = () => {
     setSearch("");
@@ -309,7 +324,7 @@ export default function SearchPage() {
         {/* Items grid */}
         <div className="sp-items-grid">
           {apiMessage && <p className="sp-api-message" role="status">{apiMessage}</p>}
-          {searchableItems.length ? searchableItems.map((item) => (
+          {searchableItems.length ? pageItems.map((item) => (
             <div className="sp-item-card" key={item.id}>
               <div className="sp-item-top">
                 {/* Category + ID */}
@@ -362,16 +377,14 @@ export default function SearchPage() {
         {/* Pagination */}
         <div className="sp-pagination">
           <span className="sp-page-info">
-            Showing <strong>1 - {searchableItems.length}</strong> of <strong>{searchableItems.length}</strong> entries (Page 1 of 1)
+            Showing <strong>{searchableItems.length ? pageStart + 1 : 0} - {Math.min(pageStart + PAGE_SIZE, searchableItems.length)}</strong> of <strong>{searchableItems.length}</strong> entries (Page {currentPage} of {totalPages})
           </span>
           <div className="sp-page-btns">
-            <button className="sp-page-btn sp-page-prev" disabled>Previous</button>
-            <button className="sp-page-btn sp-page-active">1</button>
-            <button className="sp-page-btn">2</button>
-            <button className="sp-page-btn">3</button>
-            <span className="sp-page-ellipsis">...</span>
-            <button className="sp-page-btn">76</button>
-            <button className="sp-page-btn">Next</button>
+            <button type="button" className="sp-page-btn sp-page-prev" disabled={currentPage === 1} onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}>Previous</button>
+            {Array.from({ length: totalPages }, (_, index) => index + 1).map((page) => (
+              <button type="button" key={page} className={`sp-page-btn${page === currentPage ? " sp-page-active" : ""}`} aria-current={page === currentPage ? "page" : undefined} onClick={() => setCurrentPage(page)}>{page}</button>
+            ))}
+            <button type="button" className="sp-page-btn" disabled={currentPage === totalPages} onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}>Next</button>
           </div>
         </div>
 

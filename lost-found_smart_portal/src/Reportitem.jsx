@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { apiRequest } from "./api";
 import "./Reportitem.css";
@@ -16,27 +16,24 @@ export default function ReportPage() {
   const [submitMessage, setSubmitMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const addPhotos = async (event) => {
+  const MAX_PHOTOS = 4;
+  const MAX_PHOTO_MB = 8;
+  const addPhotos = (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = "";
-    if (photos.length + files.length > 4) { setSubmitMessage("You can attach up to 4 photos."); return; }
+    if (photos.length + files.length > MAX_PHOTOS) { setSubmitMessage(`You can attach up to ${MAX_PHOTOS} photos.`); return; }
     const validTypes = ["image/jpeg", "image/png", "image/webp"];
-    const selected = [];
-    try {
-      for (const file of files) {
-        if (!validTypes.includes(file.type)) { setSubmitMessage("Photos must be JPEG, PNG, or WebP."); return; }
-        if (file.size > 2 * 1024 * 1024) { setSubmitMessage("Each photo must be smaller than 2 MB."); return; }
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error("Could not read the selected photo.")); reader.readAsDataURL(file);
-        });
-        selected.push({ name: file.name, contentType: file.type, dataUrl });
-      }
-      setPhotos((current) => [...current, ...selected]);
-      setSubmitMessage("");
-    } catch (error) {
-      setSubmitMessage(error.message);
-    }
+    if (files.some((file) => !validTypes.includes(file.type))) { setSubmitMessage("Photos must be JPEG, PNG, or WebP."); return; }
+    if (files.some((file) => file.size > MAX_PHOTO_MB * 1024 * 1024)) { setSubmitMessage(`Each photo must be smaller than ${MAX_PHOTO_MB} MB.`); return; }
+    // Keep the original File for upload; object URLs give cheap local previews without base64 encoding.
+    setPhotos((current) => [...current, ...files.map((file) => ({ file, name: file.name, previewUrl: URL.createObjectURL(file) }))]);
+    setSubmitMessage("");
   };
+  const removePhoto = (index) => setPhotos((current) => current.filter((photo, photoIndex) => { if (photoIndex === index) URL.revokeObjectURL(photo.previewUrl); return photoIndex !== index; }));
+  const clearPhotos = () => setPhotos((current) => { current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl)); return []; });
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  useEffect(() => () => photosRef.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl)), []);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -45,9 +42,15 @@ export default function ReportPage() {
     try {
       const result = await apiRequest("/items", {
         method: "POST",
-        body: JSON.stringify({ title: itemTitle, category, location, color, date, description, images: photos }),
+        body: (() => {
+          const form = new FormData();
+          Object.entries({ title: itemTitle, category, location, color, date, description }).forEach(([field, value]) => form.append(field, value));
+          photos.forEach((photo) => form.append("photos", photo.file, photo.name));
+          return form;
+        })(),
       });
       setSubmitMessage(`Item reported successfully. Registry ID: ${result.item.registryId}`);
+      navigate("/home", { replace: true });
     } catch (error) {
       setSubmitMessage(error.message);
     } finally {
@@ -161,7 +164,7 @@ export default function ReportPage() {
               <div className="rp-viewport">
                 <div className="rp-viewport-overlay" />
                 <div className="rp-viewport-content">
-                  {photos[0] ? <img className="rp-viewport-photo" src={photos[0].dataUrl} alt={itemTitle || "Reported item"} /> : <div className="rp-item-icon-circle"><span className="material-symbols-outlined" style={{ fontSize: 40, color: "#c59b4b" }}>add_a_photo</span></div>}
+                  {photos[0] ? <img className="rp-viewport-photo" src={photos[0].previewUrl} alt={itemTitle || "Reported item"} /> : <div className="rp-item-icon-circle"><span className="material-symbols-outlined" style={{ fontSize: 40, color: "#c59b4b" }}>add_a_photo</span></div>}
                   <h4 className="rp-viewport-title">{itemTitle || "Your item photo"}</h4>
                   <p className="rp-viewport-desc">{photos[0]?.name || "Upload a clear photo to preview it here."}</p>
                   <div className="rp-frame-ready">
@@ -186,7 +189,7 @@ export default function ReportPage() {
                   <span className="material-symbols-outlined" style={{ fontSize: 20 }}>photo_camera</span>
                   Choose Photos
                 </label>
-                <button type="button" className="rp-retake-btn" onClick={() => setPhotos([])} disabled={!photos.length}>
+                <button type="button" className="rp-retake-btn" onClick={clearPhotos} disabled={!photos.length}>
                   <span className="material-symbols-outlined" style={{ fontSize: 16 }}>refresh</span>
                   Clear Photos
                 </button>
@@ -200,11 +203,11 @@ export default function ReportPage() {
                   <span className="material-symbols-outlined" style={{ fontSize: 20, color: "#c59b4b" }}>collections</span>
                   Item Photo Gallery
                 </h3>
-                <span className="rp-gallery-count">{photos.length} of 4 photos added</span>
+                <span className="rp-gallery-count">{photos.length} of {MAX_PHOTOS} photos added</span>
               </div>
               <div className="rp-gallery-grid">
-                {photos.map((photo, index) => <div className="rp-photo rp-photo--active" key={`${photo.name}-${index}`}><img className="rp-photo-preview" src={photo.dataUrl} alt={`${itemTitle || "Reported item"}, angle ${index + 1}`} /><div className="rp-photo-label"><span className="rp-photo-angle">{photo.name}</span><button type="button" className="rp-photo-remove" onClick={() => setPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index))} aria-label={`Remove ${photo.name}`}>×</button></div></div>)}
-                {photos.length < 4 && <button type="button" className="rp-photo-add" onClick={() => document.getElementById("rp-photo-upload")?.click()}>
+                {photos.map((photo, index) => <div className="rp-photo rp-photo--active" key={`${photo.name}-${index}`}><img className="rp-photo-preview" src={photo.previewUrl} alt={`${itemTitle || "Reported item"}, angle ${index + 1}`} /><div className="rp-photo-label"><span className="rp-photo-angle">{photo.name}</span><button type="button" className="rp-photo-remove" onClick={() => removePhoto(index)} aria-label={`Remove ${photo.name}`}>×</button></div></div>)}
+                {photos.length < MAX_PHOTOS && <button type="button" className="rp-photo-add" onClick={() => document.getElementById("rp-photo-upload")?.click()}>
                   <span className="material-symbols-outlined" style={{ fontSize: 24, color: "#aaa" }}>add_a_photo</span>
                   <span className="rp-photo-add-label">+ Add Another Angle</span>
                 </button>}

@@ -71,6 +71,7 @@ export default function ClaimPage({ onConfirm, onCancel, currentUser }) {
       });
       setSubmitMessage(`Claim submitted for review. Claim ID: ${result.claim._id || result.claim.id}`);
       if (onConfirm) onConfirm({ claimRole, email, narrative, usn, phone, altContact });
+      navigate("/home", { replace: true });
     } catch (error) {
       setSubmitMessage(error.message);
     } finally {
@@ -194,7 +195,7 @@ export default function ClaimPage({ onConfirm, onCancel, currentUser }) {
                 {/* Thumbnail + title */}
                 <div className="cp-item-row">
                   <div className="cp-thumb-wrap">
-                    {item?.images?.[0]?.dataUrl ? <img src={item.images[0].dataUrl} alt={item.title} className="cp-thumb-img" /> : <div className="cp-thumb-img cp-thumb-placeholder"><span className="material-symbols-outlined">inventory_2</span></div>}
+                    {item?.images?.[0]?.url ? <img src={item.images[0].url} alt={item.title} className="cp-thumb-img" /> : <div className="cp-thumb-img cp-thumb-placeholder"><span className="material-symbols-outlined">inventory_2</span></div>}
                     <span className="cp-evid-tag" aria-hidden="true">EVID-1</span>
                   </div>
                   <div className="cp-item-meta">
@@ -239,7 +240,7 @@ export default function ClaimPage({ onConfirm, onCancel, currentUser }) {
 
               {/* Card footer */}
               <div className="cp-dossier-footer">
-                <span>Holding Period: <strong>14 Days Remaining</strong></span>
+                <span>Secure custody until claimed</span>
                 <span className="cp-tag-affixed">Physical Tag Affixed</span>
               </div>
             </div>
@@ -279,7 +280,7 @@ export default function ClaimPage({ onConfirm, onCancel, currentUser }) {
                   <div className="cp-radio-grid">
                     {[
                       { val: "owner",  main: "I am the rightful owner",       sub: "Misplaced or lost this personal article" },
-                      { val: "finder", main: "I found and am surrendering it", sub: "Assisting custody transfer to security" },
+                      { val: "finder", main: "This belongs to my friend; I’m returning it to him", sub: "I’m helping return this item to its owner" },
                     ].map(({ val, main, sub }) => (
                       <label
                         key={val}

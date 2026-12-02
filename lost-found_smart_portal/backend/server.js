@@ -325,6 +325,7 @@ if (mongoConfigured) mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 5000
     process.exit(1);
   }
   mongoConfigured = false;
+  if (memory.items.length === 0) memory.items.push(...seeds.map((item) => ({ ...item, _id: item.registryId })));
   console.warn(`MongoDB connection failed; using memory demo mode: ${error.message}`);
   app.listen(port, () => console.log(`FindHub API listening on ${port} (memory demo mode)`));
 });
