@@ -8,6 +8,7 @@ import ReportItem from "./Reportitem";
 import Notifications from "./Notifications";
 import RulesPage from "./Rulespage";
 import { AdminClaimsPage, AdminSupportPage, ClaimDetailsPage, CustodyLogPage, ProfilePage, SupportPage } from "./PortalPages";
+import NotFoundPage from "./NotFoundPage";
 import "./Theme.css";
 
 function LoginRoute() {
@@ -48,6 +49,7 @@ export default function App() {
                 <Route path="/custody-log" element={<ProtectedRoute><CustodyLogPage /></ProtectedRoute>} />
                 <Route path="/admin/claims" element={<ProtectedRoute roles={["staff", "admin"]}><AdminClaimsPage /></ProtectedRoute>} />
                 <Route path="/admin/support" element={<ProtectedRoute roles={["staff", "admin"]}><AdminSupportPage /></ProtectedRoute>} />
+                <Route path="*" element={<NotFoundPage />} />
             </Routes>
         </BrowserRouter>
     );
