@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { apiRequest } from "./api";
+import { apiRequest, getUserInitials } from "./api";
 import "./Findhubportal.css";
 import {
   Search,
@@ -73,7 +73,7 @@ export default function FindHubPortal() {
           <button className="nav-icon-btn" title="Support" onClick={() => navigate("/support")}>
             <span className="material-symbols-outlined" style={{ fontSize: 18 }}>help</span>
           </button>
-          <button type="button" className="nav-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>JS</button>
+          <button type="button" className="nav-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>{getUserInitials()}</button>
         </div>
       </nav>
 

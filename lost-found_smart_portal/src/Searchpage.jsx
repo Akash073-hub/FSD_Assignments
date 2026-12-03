@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { apiRequest } from "./api";
+import { apiRequest, getUserInitials } from "./api";
 import "./Searchpage.css";
 
 const ITEMS = [
@@ -199,7 +199,7 @@ export default function SearchPage() {
             <button className="sp-icon-btn" title="Support" onClick={() => navigate("/support")}>
               <span className="material-symbols-outlined">help</span>
             </button>
-            <button type="button" className="sp-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>JS</button>
+            <button type="button" className="sp-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>{getUserInitials()}</button>
           </div>
         </div>
 
