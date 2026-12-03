@@ -1,0 +1,34 @@
+.nf-classic {
+  min-height: 100vh;
+  margin: 0;
+  padding: 20px 16px;
+  background: #ffffff;
+  color: #000000;
+  font-family: "Times New Roman", Times, Georgia, serif;
+  text-align: left;
+}
+
+.nf-classic h1 {
+  margin: 0 0 18px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.nf-classic p {
+  margin: 0 0 18px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.nf-classic hr {
+  border: 0;
+  border-top: 1px solid #808080;
+  margin: 16px 0 10px;
+}
+
+.nf-classic address {
+  font-style: italic;
+  font-size: 15px;
+  color: #000000;
+}
