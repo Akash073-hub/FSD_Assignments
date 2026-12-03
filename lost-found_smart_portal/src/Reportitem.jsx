@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { apiRequest } from "./api";
+import { apiRequest, getUserInitials } from "./api";
 import "./Reportitem.css";
 
 export default function ReportPage() {
@@ -93,7 +93,7 @@ export default function ReportPage() {
             <button className="rp-icon-btn" title="Support" onClick={() => navigate("/support")}>
               <span className="material-symbols-outlined" style={{ fontSize: 20 }}>help</span>
             </button>
-            <button type="button" className="rp-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>JS</button>
+            <button type="button" className="rp-avatar" aria-label="Open profile" onClick={() => navigate("/profile")}>{getUserInitials()}</button>
           </div>
         </div>
       </header>
